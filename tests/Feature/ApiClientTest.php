@@ -151,7 +151,7 @@ it('retries a PUT request that Cloudflare rejects with a 520 response', function
 
     expect($response->status->code)->toBe(200);
     expect(Http::recorded())->toHaveCount(2);
-    expect(loggedEvents('gitlab.api.put.cloudflare.unknown.retrying'))->toHaveCount(1);
+    expect(loggedEvents('gitlab.api.put.retrying'))->toHaveCount(1);
 });
 
 it('follows the next page link until the last page and combines the results', function () {
