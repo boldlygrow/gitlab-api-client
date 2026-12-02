@@ -166,6 +166,14 @@ The token must be a personal, group, or project access token that starts with `g
 GITLAB_API_TOKEN="glpat-<your-access-token>"
 ```
 
+##### Custom Token Prefixes
+
+An administrator of a self-managed instance can [change the token prefix](https://docs.gitlab.com/administration/settings/account_and_limit_settings/#personal-access-token-prefix), so its tokens don't start with `glpat-`. Set `GITLAB_API_TOKEN_PREFIX` to `custom` (or `token_prefix` to `custom` in a [connection array](#connection-arrays)) to accept any non-empty token without whitespace.
+
+```php
+GITLAB_API_TOKEN_PREFIX="custom"
+```
+
 See [Security Best Practices](#security-best-practices) before creating an API token.
 
 ### Connection Arrays
@@ -560,13 +568,24 @@ class GitlabProjectService
 }
 ```
 
-### Rate Limits
+### Rate Limits and Retries
 
-In v4.0, we added automatic backoff when 20% of rate limit is remaining. This slows down the requests by implementing a `sleep(10)` with each request. Since the rate limit resets at 60 seconds, this will slow the next 5-6 requests until the rate limit resets.
+GitLab answers a request over a [rate limit](https://docs.gitlab.com/security/rate_limits/) with a `429` response and a `Retry-After` header. The client waits for that many seconds and sends the request again. A `429` without the header is retried after an exponential backoff that starts at 1 second and doubles with each attempt.
 
-If the GitLab rate limit is exceeded for an endpoint, a `BoldlyGrow\Gitlab\Exceptions\RateLimitException` will be thrown.
+A `500`, `502`, `503`, `504`, or Cloudflare `520` to `524` response is retried with the same backoff for `GET`, `PUT`, and `DELETE` requests. A `POST` is never retried after a `5xx` response, because GitLab may have processed it before the error (ex. a token rotation that already revoked the old token). A connection failure, such as a timeout, is never retried.
 
-The backoff will slow the requests, however if the rate limit is exceeded, the request will fail and terminate.
+After the last attempt, the exception for the response is thrown (ex. `BoldlyGrow\Gitlab\Exceptions\RateLimitException`). A `Retry-After` longer than the maximum delay is not waited for, so the exception is thrown at once and your job can reschedule itself.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `GITLAB_API_RETRY_MAX_ATTEMPTS` | `3` | The total number of attempts, including the first. Set it to `1` to turn retries off. |
+| `GITLAB_API_RETRY_BASE_DELAY_MS` | `1000` | The first backoff delay in milliseconds, which doubles with each attempt. |
+| `GITLAB_API_RETRY_MAX_DELAY_SECONDS` | `60` | The longest delay, and the longest `Retry-After`, that the client waits for. |
+| `GITLAB_API_RATE_LIMIT_APPROACHING_SLEEP_SECONDS` | `0` | Seconds to sleep after each request when 20% or less of the rate limit remains. |
+
+When 20% or less of the rate limit remains, the `gitlab.api.rate-limit.approaching` event is logged. Versions before 5.1 also slept for 10 seconds after each of those requests. That sleep is now off by default, because a sync that sends thousands of requests would wait before every request near the end of each window. Set `GITLAB_API_RATE_LIMIT_APPROACHING_SLEEP_SECONDS=10` to restore it.
+
+Retries and the sleep use Laravel's `Illuminate\Support\Sleep`, so `Sleep::fake()` in your tests records them instead of waiting.
 
 ## API Responses
 

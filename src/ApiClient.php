@@ -28,6 +28,7 @@ use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 
 /**
@@ -62,6 +63,29 @@ use Illuminate\Support\Str;
  */
 class ApiClient
 {
+    /**
+     * The 5xx status codes that are retried for idempotent requests (GET, PUT, and DELETE)
+     *
+     * These are the gateway and Cloudflare responses that usually mean the request did not reach GitLab or timed
+     * out, and a retry is likely to succeed. A 501 (not implemented) and the Cloudflare SSL errors (525 and 526) are
+     * not transient, so they are not retried.
+     */
+    private const RETRYABLE_SERVER_ERRORS = [500, 502, 503, 504, 520, 521, 522, 523, 524];
+
+    /**
+     * The HTTP methods that are retried after a 5xx response
+     *
+     * A POST is never retried after a 5xx response, because GitLab may have processed it before the error (ex. a
+     * token rotation or a new member). A 429 response is retried for every method, because GitLab refused the
+     * request before it was processed.
+     */
+    private const IDEMPOTENT_METHODS = ['get', 'put', 'delete'];
+
+    /**
+     * The application package name used in the User-Agent header, read once from `composer.json`
+     */
+    private static ?string $package_name = null;
+
     /**
      * Test the connection to the GitLab API using a simple API endpoint
      *
@@ -164,9 +188,11 @@ class ApiClient
         $event_ms = now();
 
         try {
-            $request = Http::withHeaders(self::getRequestHeaders($connection))->get(
+            $request = self::sendRequest(
+                http_method: 'get',
                 url: self::requestUrl($connection, $uri),
-                query: array_merge(['per_page' => $per_page], $data)
+                connection: $connection,
+                data: array_merge(['per_page' => $per_page], $data)
             );
         } catch (RequestException $exception) {
             return self::handleException(
@@ -280,8 +306,10 @@ class ApiClient
         $event_ms = now();
 
         try {
-            $request = Http::withHeaders(self::getRequestHeaders($connection))->post(
+            $request = self::sendRequest(
+                http_method: 'post',
                 url: self::requestUrl($connection, $uri),
+                connection: $connection,
                 data: $data
             );
         } catch (RequestException $exception) {
@@ -346,8 +374,10 @@ class ApiClient
         $event_ms = now();
 
         try {
-            $request = Http::withHeaders(self::getRequestHeaders($connection))->put(
+            $request = self::sendRequest(
+                http_method: 'put',
                 url: self::requestUrl($connection, $uri),
+                connection: $connection,
                 data: $data
             );
         } catch (RequestException $exception) {
@@ -356,41 +386,6 @@ class ApiClient
                 method: __METHOD__,
                 uri: ltrim($uri, '/')
             );
-        }
-
-        if ($request->status() === 520) {
-            AuditLog::create(
-                errors: [],
-                event_ms: $event_ms,
-                event_type: implode('.', [
-                    'gitlab',
-                    'api',
-                    'put',
-                    'cloudflare',
-                    'unknown',
-                    'retrying',
-                ]),
-                level: 'warning',
-                message: 'Sleeping and Retrying Request',
-                metadata: [
-                    'uri' => $uri,
-                ],
-                method: __METHOD__,
-                transaction: false
-            );
-
-            $i = 1;
-
-            do {
-                $request = Http::withHeaders(self::getRequestHeaders($connection))->put(
-                    url: self::requestUrl($connection, $uri),
-                    data: $data
-                );
-
-                sleep(2);
-
-                $i++;
-            } while ($request->status() == 520 && $i <= 10);
         }
 
         $response = self::parseApiResponse($request);
@@ -440,8 +435,10 @@ class ApiClient
         $event_ms = now();
 
         try {
-            $request = Http::withHeaders(self::getRequestHeaders($connection))->delete(
+            $request = self::sendRequest(
+                http_method: 'delete',
                 url: self::requestUrl($connection, $uri),
+                connection: $connection,
                 data: $data
             );
         } catch (RequestException $exception) {
@@ -472,7 +469,13 @@ class ApiClient
     /**
      * Validate connection config array
      *
-     * @param  array<string, mixed>  $connection  An array with `url` and `token`.
+     * A token must start with `glpat-` unless the connection sets `token_prefix` to `custom`, which accepts any
+     * non-empty token without whitespace. GitLab self-managed instances can set their own token prefix, so a token
+     * from such an instance does not start with `glpat-`.
+     *
+     * @link https://docs.gitlab.com/administration/settings/account_and_limit_settings/#personal-access-token-prefix
+     *
+     * @param  array<string, mixed>  $connection  An array with `url`, `token`, and optionally `token_prefix`.
      *
      * @return array<string, mixed>
      */
@@ -482,13 +485,16 @@ class ApiClient
             $connection = config('gitlab-api-client');
         }
 
+        $token_prefix = $connection['token_prefix'] ?? 'glpat';
+
         $validator = Validator::make($connection, [
             'url' => 'required|url:https',
-            // Matches legacy glpat-XXXX (20 chars) OR modern glpat-XXXX.XX.XXXXX formats
-            'token' => [
-                'required',
-                'regex:/^glpat-[A-Za-z0-9_-]{20,40}(\.[a-z0-9]{2}\.[a-z0-9]{5,15})?$/',
-            ],
+            'token_prefix' => 'sometimes|in:glpat,custom',
+            'token' => $token_prefix === 'custom'
+                // Any printable ASCII token without whitespace, so a token can't inject a header
+                ? ['required', 'string', 'regex:/^[\x21-\x7E]+$/']
+                // Matches legacy glpat-XXXX (20 chars) OR modern glpat-XXXX.XX.XXXXX formats
+                : ['required', 'regex:/^glpat-[A-Za-z0-9_-]{20,40}(\.[a-z0-9]{2}\.[a-z0-9]{5,15})?$/'],
         ]);
 
         if ($validator->fails()) {
@@ -539,18 +545,162 @@ class ApiClient
      */
     private static function getRequestHeaders(array $connection): array
     {
-        $composer_array = json_decode((string) file_get_contents(base_path('composer.json')), true);
-        $package_name = Str::title($composer_array['name']);
-
         return [
             'Authorization' => 'Bearer ' . $connection['token'],
             'User-Agent' => implode(' ', [
-                $package_name,
+                self::packageName(),
                 'boldlygrow/gitlab-api-client',
                 'Laravel/' . app()->version(),
                 'PHP/' . phpversion(),
             ]),
         ];
+    }
+
+    /**
+     * Get the name of the application package for the User-Agent header
+     *
+     * The name is read from the application's `composer.json` on the first request and kept for the rest of the
+     * process, so a sync that sends thousands of requests reads the file once. An application without a readable
+     * `composer.json` uses the `app.name` config value instead.
+     *
+     * @return string Ex. `Acme/Provisioning-App`
+     */
+    private static function packageName(): string
+    {
+        if (self::$package_name === null) {
+            $path = base_path('composer.json');
+            $composer_array = is_readable($path) ? json_decode((string) file_get_contents($path), true) : null;
+            $name = is_array($composer_array) && is_string($composer_array['name'] ?? null)
+                ? $composer_array['name']
+                : (string) config('app.name', 'Laravel');
+
+            self::$package_name = Str::title($name);
+        }
+
+        return self::$package_name;
+    }
+
+    /**
+     * Send a request to the GitLab API, retrying a rate limited or transient failure
+     *
+     * A 429 response is retried for every method after the number of seconds in its `Retry-After` header, or after
+     * an exponential backoff when the header is missing. A 5xx response that is usually transient (see
+     * RETRYABLE_SERVER_ERRORS) is retried with an exponential backoff for GET, PUT, and DELETE requests only. A POST
+     * is never retried after a 5xx response, because GitLab may have processed it before the error.
+     *
+     * The number of attempts and the delays are set in the `retry` config. A `Retry-After` longer than
+     * `retry.max_delay_seconds` is not waited for, so the response is returned and the caller receives the
+     * RateLimitException instead of a request that blocks for minutes. A connection failure (ex. a timeout) is never
+     * retried, because the request may have been processed.
+     *
+     * @param  string                $http_method  The lowercase HTTP method (ex. `get`)
+     * @param  string                $url          The full URL including the base URL and URI
+     * @param  array<string, mixed>  $connection   An array with `url` and `token`.
+     * @param  array<mixed>          $data         The query string data (GET) or request body (POST, PUT, DELETE)
+     */
+    private static function sendRequest(
+        string $http_method,
+        string $url,
+        array $connection,
+        array $data = []
+    ): Response {
+        $attempt = 1;
+
+        while (true) {
+            $pending_request = Http::withHeaders(self::getRequestHeaders($connection));
+
+            $request = match ($http_method) {
+                'get' => $data ? $pending_request->get(url: $url, query: $data) : $pending_request->get(url: $url),
+                'post' => $pending_request->post(url: $url, data: $data),
+                'put' => $pending_request->put(url: $url, data: $data),
+                default => $pending_request->delete(url: $url, data: $data),
+            };
+
+            $delay_ms = self::retryDelay($http_method, $request, $attempt);
+
+            if ($delay_ms === null) {
+                return $request;
+            }
+
+            AuditLog::create(
+                event_type: 'gitlab.api.' . $http_method . '.retrying',
+                level: 'warning',
+                message: 'Retrying Request',
+                metadata: [
+                    'attempt' => $attempt,
+                    'delay_ms' => $delay_ms,
+                    'status_code' => $request->status(),
+                    'url' => $url,
+                ],
+                method: __METHOD__,
+                transaction: false
+            );
+
+            Sleep::for($delay_ms)->milliseconds();
+
+            $attempt++;
+        }
+    }
+
+    /**
+     * Get the number of milliseconds to wait before retrying a request, or null if it is not retried
+     *
+     * @param  string    $http_method  The lowercase HTTP method (ex. `get`)
+     * @param  Response  $request      The response to the attempt that was just sent
+     * @param  int       $attempt      The number of the attempt that was just sent, starting at 1
+     */
+    private static function retryDelay(string $http_method, Response $request, int $attempt): ?int
+    {
+        $max_attempts = max(1, (int) config('gitlab-api-client.retry.max_attempts', 3));
+
+        if ($attempt >= $max_attempts) {
+            return null;
+        }
+
+        $status = $request->status();
+        $rate_limited = $status === 429;
+        $transient = in_array($status, self::RETRYABLE_SERVER_ERRORS, true)
+            && in_array($http_method, self::IDEMPOTENT_METHODS, true);
+
+        if (! $rate_limited && ! $transient) {
+            return null;
+        }
+
+        $max_delay_ms = max(0, (int) config('gitlab-api-client.retry.max_delay_seconds', 60)) * 1000;
+
+        if ($rate_limited && ($retry_after_ms = self::retryAfterMilliseconds($request)) !== null) {
+            return $retry_after_ms <= $max_delay_ms ? $retry_after_ms : null;
+        }
+
+        $base_delay_ms = max(0, (int) config('gitlab-api-client.retry.base_delay_ms', 1000));
+
+        return (int) min($base_delay_ms * (2 ** ($attempt - 1)), $max_delay_ms);
+    }
+
+    /**
+     * Read the `Retry-After` header of a response in milliseconds
+     *
+     * The header is either a number of seconds or an HTTP date (RFC 9110 10.2.3). GitLab sends seconds.
+     *
+     * @link https://docs.gitlab.com/security/rate_limits/#rate-limiting-responses
+     *
+     * @param  Response  $request  The response to read the header from
+     */
+    private static function retryAfterMilliseconds(Response $request): ?int
+    {
+        $retry_after = trim($request->header('Retry-After'));
+
+        if ($retry_after === '') {
+            return null;
+        }
+
+        if (ctype_digit($retry_after)) {
+            return (int) $retry_after * 1000;
+        }
+
+        $timestamp = strtotime($retry_after);
+
+        return $timestamp === false ? null : max(0, $timestamp - time()) * 1000;
     }
 
     /**
@@ -714,8 +864,10 @@ class ApiClient
         do {
             $event_ms = now();
 
-            $request = Http::withHeaders(self::getRequestHeaders($connection))->get(
-                url: $paginated_url
+            $request = self::sendRequest(
+                http_method: 'get',
+                url: $paginated_url,
+                connection: $connection
             );
 
             $response = self::parseApiResponse($request);
@@ -1179,7 +1331,11 @@ class ApiClient
     }
 
     /**
-     * Create a warning log entry for an API call if the rate limit remaining is less than 10 percent
+     * Create a log entry for an API call if 20 percent or less of the rate limit remains, and optionally sleep
+     *
+     * The sleep is off by default (`rate_limit.approaching_sleep_seconds` is `0`), because a sync that sends
+     * thousands of requests would wait for that many seconds before every request near the end of the window. A 429
+     * response is retried after its `Retry-After` header instead (see sendRequest()).
      *
      * @param  string       $method    The lowercase name of the method that calls this function (ex. `get`)
      * @param  string       $url       The URL of the API call including the concatenated base URL and URI
@@ -1203,31 +1359,41 @@ class ApiClient
         }
 
         if ($rate_limit_remaining && $percent_remaining <= 20) {
+            $sleep_seconds = max(0, (int) config('gitlab-api-client.rate_limit.approaching_sleep_seconds', 0));
+
             AuditLog::create(
                 event_type: 'gitlab.api.rate-limit.approaching',
                 level: 'critical',
-                message: implode(' ', [
+                message: implode(' ', array_filter([
                     'Rate Limit Approaching (' . $percent_remaining . '% Remaining).',
-                    'Sleeping for 10 seconds between requests to let the API catch a breath.',
-                ]),
+                    $sleep_seconds > 0
+                        ? 'Sleeping for ' . $sleep_seconds . ' seconds between requests to let the API catch a breath.'
+                        : null,
+                ])),
                 metadata: [
                     'gitlab_rate_limit_limit' => $response->headers['RateLimit-Limit'] ?? null,
                     'gitlab_rate_limit_percent' => $percent_remaining,
                     'gitlab_rate_limit_remaining' => $response->headers['RateLimit-Remaining'] ?? null,
                     'gitlab_rate_limit_used' => $response->headers['RateLimit-Observed'] ?? null,
+                    'sleep_seconds' => $sleep_seconds,
                     'url' => $url,
                 ],
                 method: $method,
                 transaction: false
             );
 
-            sleep(10);
+            if ($sleep_seconds > 0) {
+                Sleep::for($sleep_seconds)->seconds();
+            }
         }
     }
 
     /**
      * Create an error log entry for an API call if the rate limit remaining is equal to zero (0) or one (1),
      * indicating that this is the last request that will be successful.
+     *
+     * The response that used the last request is returned to the caller. The next request receives a 429 response,
+     * which is retried after its `Retry-After` header (see sendRequest()), or throws a RateLimitException.
      *
      * @param  string       $method    The upstream method that invoked this method for traceability
      *                                 Ex. __METHOD__
@@ -1258,7 +1424,7 @@ class ApiClient
                 level: 'critical',
                 message: implode(' ', [
                     'Rate Limit Exceeded.',
-                    'This request should be refactored so we do not cause the API any further harm.',
+                    'The next request waits for the Retry-After header of the 429 response or throws a RateLimitException.',
                 ]),
                 metadata: [
                     'gitlab_rate_limit_limit' => $response->headers['RateLimit-Limit'] ?? null,
@@ -1272,8 +1438,6 @@ class ApiClient
                 method: $method,
                 transaction: true
             );
-
-            throw new RateLimitException('GitLab API rate limit exceeded. See logs for details.');
         }
     }
 }

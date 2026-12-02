@@ -4,6 +4,38 @@ All notable changes to `boldlygrow/gitlab-api-client` are documented in this fil
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.1.0] - 2026-11-25
+
+### Added
+
+- **Rate limited requests are retried after the `Retry-After` header**
+    - A `429` response is retried for every method after the number of seconds in its `Retry-After` header (seconds or an HTTP date), or after an exponential backoff when the header is missing. Each retry logs a `gitlab.api.{method}.retrying` warning with the attempt, the delay, and the status code.
+    - The `retry.max_attempts` (`3`), `retry.base_delay_ms` (`1000`), and `retry.max_delay_seconds` (`60`) config keys set the attempts and delays (`GITLAB_API_RETRY_*`). A `Retry-After` longer than the maximum delay is not waited for, and the `RateLimitException` is thrown at once.
+    - **Why:** A `429` threw a `RateLimitException` immediately and the header was never read, so a long sync failed on the first rate limited request instead of waiting the few seconds GitLab asked for.
+- **Transient server errors are retried for idempotent requests**
+    - A `500`, `502`, `503`, `504`, or Cloudflare `520` to `524` response is retried with an exponential backoff for `GET`, `PUT`, and `DELETE` requests, including each page of a paginated `GET`.
+    - A `POST` is never retried after a `5xx` response, and a connection failure (ex. a timeout) is never retried for any method.
+    - **Why:** GitLab may have processed a `POST` before the error. A retried token rotation, for example, revokes the token that the first attempt created.
+- **Custom token prefixes for self-managed instances**
+    - Set `token_prefix` to `custom` in the config (`GITLAB_API_TOKEN_PREFIX`) or in a connection array to accept any non-empty token without whitespace. The default, `glpat`, keeps the `glpat-` validation.
+    - **Why:** A self-managed administrator can change the token prefix, so those tokens were rejected with a `ConfigurationException`.
+
+### Changed
+
+- **The 10 second sleep when the rate limit is approaching is off by default**
+    - The `gitlab.api.rate-limit.approaching` event is still logged when 20% or less of the rate limit remains. The `rate_limit.approaching_sleep_seconds` config key (`GITLAB_API_RATE_LIMIT_APPROACHING_SLEEP_SECONDS`) sets the sleep, and it defaults to `0`.
+    - **Why:** A sync that sends thousands of requests slept 10 seconds before every request near the end of each rate limit window. A `429` is now retried after its `Retry-After` header instead.
+    - **How:** Set `GITLAB_API_RATE_LIMIT_APPROACHING_SLEEP_SECONDS=10` to keep the previous behavior.
+- **The response that uses the last request of the rate limit is returned**
+    - A successful response with `RateLimit-Remaining` of `1` logs `gitlab.api.rate-limit.exceeded` and is returned, instead of throwing a `RateLimitException` after GitLab processed the request. The next request receives a `429`, which is retried or throws.
+    - **Why:** A `POST`, `PUT`, or `DELETE` that GitLab had already applied looked like a failure to the caller.
+- **The `PUT` retry for a Cloudflare `520` uses the retry config**
+    - It retries up to `retry.max_attempts` with the exponential backoff, instead of 10 times with a 2 second sleep, and logs `gitlab.api.put.retrying` instead of `gitlab.api.put.cloudflare.unknown.retrying`.
+    - **How:** Update any log alert that matches the old event type.
+- **The `User-Agent` package name is read from `composer.json` once per process**
+    - An application without a readable `composer.json` uses the `app.name` config value instead of failing.
+    - **Why:** The file was read and decoded before every request, including each page of a paginated request.
+
 ## [5.0.0] - 2026-10-31
 
 ### Overview
@@ -349,6 +381,7 @@ The `glamstack/gitlab-sdk` package is renamed to `gitlab-it/gitlab-sdk`, connect
     - The GitLab version is detected and included in each log entry.
 - A `User-Agent` request header with the Composer package, Laravel, and PHP versions, which appears in the GitLab instance's audit logs.
 
+[5.1.0]: https://github.com/boldlygrow/gitlab-api-client/compare/5.0.0...5.1.0
 [5.0.0]: https://github.com/boldlygrow/gitlab-api-client/compare/4.2...5.0.0
 [4.2.0]: https://github.com/boldlygrow/gitlab-api-client/compare/4.1...4.2
 [4.1.0]: https://github.com/boldlygrow/gitlab-api-client/compare/4.0...4.1
