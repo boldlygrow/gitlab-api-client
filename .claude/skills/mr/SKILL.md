@@ -61,7 +61,7 @@ Then reread the message against the final diff, because it goes into Git for goo
 
 ## 7. Open the pull request
 
-1. **Description.** For a one-commit pull request, the commit's body; otherwise a body for the whole pull request. End it with the session's attribution line for pull request descriptions, if it has one, not the commit trailers. Run the checker with `--description --title`.
+1. **Description.** For a one-commit pull request, the commit's body; otherwise a body for the whole pull request. End it with the session's attribution line for pull request descriptions, if it has one, as plain text without a link (ex. `🤖 Generated with Claude Code`), not the commit trailers. Run the checker with `--description --title`.
 2. **Open it** with `gh pr create --base main --head <branch> --title "<subject>" --body-file <description file>`. It prints the pull request's URL, which ends in its number.
 3. **Merge Checklist.** Write it from the commit-message skill's template, and post it straight away so it's the first comment: `gh pr comment <number> --body-file <checklist file>`. Under **Before Merge**, tick what you've confirmed, and leave open only what a person has to do. Under **After Merge**, say whether the change goes out in its own release, and which version it calls for.
 
