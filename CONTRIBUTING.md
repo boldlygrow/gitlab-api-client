@@ -12,7 +12,7 @@ We do not maintain a roadmap of feature requests, however we invite you to contr
 
 ## Code Contributions
 
-We have transitioned from issue-first to PR-first development. We will create an issue for any deferred work, however you can start contributing by creating a new `feature/*` or `hotfix/*` branch and opening a pull request.
+We have transitioned from issue-first to PR-first development. We will create an issue for any deferred work, however you can start contributing by creating a branch named `<type>/<short-slug>` after the change's subject (ex. `docs/readme-quick-start`) and opening a pull request. Write its commit messages and description as [Commit Messages and Pull Requests](#commit-messages-and-pull-requests) describes.
 
 Before assigning your pull request to a maintainer, run `composer prerelease` and review the GitHub Actions checks on the pull request for any errors.
 
@@ -33,7 +33,7 @@ Every check that CI runs is a script in `bin/`, so you can run the same checks l
 
 The CI workflow in `.github/workflows/ci.yml` runs the tests on every PHP and Laravel version that `composer.json` supports. `bin/ci_matrix.php` reads the versions from the `php` and `illuminate/support` constraints, so the matrix changes with `composer.json`. When a new Laravel major is released, add it to `LARAVEL_VERSIONS` in `bin/ci_matrix.php`.
 
-The tooling files are the same in each of the BoldlyGrow Laravel packages ([audit-log](https://github.com/boldlygrow/audit-log), [gitlab-api-client](https://github.com/boldlygrow/gitlab-api-client), [google-api-client](https://github.com/boldlygrow/google-api-client), and [okta-api-client](https://github.com/boldlygrow/okta-api-client)). This covers `bin/`, `.github/`, `.claude/skills/changelog/`, `phpstan.neon`, `pint.json`, `phpunit.xml`, `.gitignore`, and `.gitattributes`. If you change one of them, make the same change in the other packages.
+The tooling files are the same in each of the BoldlyGrow Laravel packages ([audit-log](https://github.com/boldlygrow/audit-log), [gitlab-api-client](https://github.com/boldlygrow/gitlab-api-client), [google-api-client](https://github.com/boldlygrow/google-api-client), and [okta-api-client](https://github.com/boldlygrow/okta-api-client)). This covers `bin/`, `.github/`, `.claude/skills/`, `phpstan.neon`, `pint.json`, `phpunit.xml`, `.gitignore`, and `.gitattributes`. If you change one of them, make the same change in the other packages.
 
 ### Testing
 
@@ -55,6 +55,101 @@ composer analyse
 ```
 
 Fix errors instead of adding them to a baseline. If an error can't be fixed, add a `// @phpstan-ignore <identifier> (<reason>)` comment on that line. `reportIgnoresWithoutComments` is enabled, so an ignore without a reason in parentheses is reported as an error.
+
+### Commit Messages and Pull Requests
+
+Git history is where this package explains itself. Every commit message and every pull request description says what changed for the developers who use the package, then what changed in the code and why, for the engineers who maintain it. Pull requests merge with a merge commit, and GitHub fills in its message from the pull request's title and description, so the explanation stays in Git, where `git log` and `git blame` can read it without GitHub.
+
+This section is the same in each of the BoldlyGrow Laravel packages. If you change it, make the same change in the other packages, and in `.claude/skills/commit-message/`, which Claude Code follows when it writes a message.
+
+#### The Shape of a Message
+
+```text
+feat: add a paginate option to ApiClient::get()
+
+Changelog:
+- Added: `ApiClient::get()` takes a `paginate` argument. Set it to
+  `false` to return only the first page. It defaults to `true`, so
+  existing calls still follow every page.
+
+Technical:
+`get()` followed every `next` link in Okta's response and merged the
+pages, so a request with a small `limit` still read the whole
+collection. A caller that only wanted to prove it could read an
+endpoint had no way to stop after the first page, and in a large org
+that cost one request per record.
+
+- `ApiClient::get()` gains a `paginate` parameter, last so that
+  positional calls are unaffected. With `false`, it doesn't look for a
+  `next` link, and it returns the first page.
+- `README.md` gains a Reading only the first page section.
+
+Left in place:
+- The `next` link parsing and the logging for paginated results. With
+  `paginate: false`, the client never reaches that path.
+
+Tests:
+- A response with a `next` link returns the first page after exactly
+  one request.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+```
+
+#### Subject Line
+
+- Use a [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) subject, `type(scope): summary`, in lowercase and at most 72 characters, that says what the change does. Code names keep their case.
+- Add `!` before the colon when the change is breaking for the developers who use the package, as in `feat!:`. A breaking change needs a major release.
+- A pull request's title becomes its merge commit's subject, so the same rules apply to the title.
+
+#### The Changelog Part
+
+The message starts with a `Changelog:` line, and this part is written for the developers who use the package: what they call, configure, catch, or see in their logs, and what they have to do when they upgrade.
+
+- Write one bullet for each change, and start it with its category: `Breaking`, `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, or `Security`. List the bullets in that order. They're the categories of `CHANGELOG.md`, plus `Breaking` for a change that needs a major release.
+- Keep the sentences short and in the reader's words. Name what they'd search for, such as a method, an argument, a config key, an environment variable, an exception, or a log event.
+- Say why when a reader would wonder. Every `Breaking` bullet says what the reader has to do.
+- A changed default is a `Changed` bullet, or a `Breaking` one if readers have to act.
+- When nothing changes for readers, write `- None.` and the reason, such as `- None. Test-only change.` Never leave this part out, so that a missing part is always a mistake.
+
+#### The Technical Part
+
+After a blank line, a `Technical:` line starts the part written for an engineer who wasn't there.
+
+- Open with a paragraph that says what was wrong or missing, and what the change does about it.
+- Then write one bullet for each area that changed, such as a class, the config file, the service provider, a command, the tests, the CI workflow, or the docs. Name the files, classes, methods, config keys, environment variables, log events, and exception messages, so that `git log --grep` and `git log -S` find them.
+- Explain what the diff doesn't show: an edge case, an ordering constraint, or why the simpler approach doesn't work.
+- Add these labelled parts afterward, in this order, only when they have something to say:
+  - `Decisions:` lists each choice that was made and its reason, including the alternative that lost.
+  - `Left in place:` lists what a reader would expect this change to touch but it doesn't, and why.
+  - `Tests:` lists the tests that were added or changed, and what each one proves.
+
+#### Formatting
+
+- Wrap the body at 72 characters, and indent a bullet's continuation lines by two spaces. A single word that's longer, such as a file path, can run over.
+- Put code names in backticks, and use no other Markdown: no headings, bold, links, tables, images, checkboxes, or HTML.
+- Never start a line with `#`. Git deletes those lines whenever a message is edited, for example by `git commit --amend` or `git rebase -i`.
+- Describe the code and the reasons for it. Leave out who decided, which session or tool found something, the pull request's place in a stack, and how many tests passed. Those belong in the Merge Checklist comment.
+- Refer to another change by its subject line, not by its pull request number.
+- Trailers such as `Co-Authored-By:` go last, after a blank line.
+
+In Claude Code, the `commit-message` skill writes a message in this format, and its `scripts/check_message.py` checks the shape: `python3 .claude/skills/commit-message/scripts/check_message.py <message file>`.
+
+#### Pull Requests
+
+- The description is the merge commit's body, in the same two parts, covering the whole pull request. For a pull request with one commit, it's that commit's body. Whatever the description says at merge time is written into Git, so when review changes the pull request, update the description before it merges.
+- Everything a reviewer needs that doesn't belong in Git goes in the first comment, headed **Merge Checklist**. That's what the pull request depends on, what was tested and how the results compare with `main`, what changed since it was opened, and the before-merge and after-merge checklists.
+- Fix what review finds in a new commit with its own message. Its changelog part is often `- None.`, because the description already says what the pull request does as a whole.
+- Dependabot writes its own descriptions. Before you merge one of its pull requests, replace the description with one in this format.
+- Every package uses these settings under **Settings › General › Pull Requests**, which only an admin can change:
+  - **Allow merge commits**, with the default commit message set to **Pull request title and description**.
+  - **Allow squash merging** and **Allow rebase merging** turned off. A squashed pull request makes the next one in its stack conflict, and the merge commit already carries the explanation.
+  - **Automatically delete head branches** turned on, so that GitHub moves a stacked pull request to `main` when the one below it merges.
+
+#### Reading the History
+
+- `git log --first-parent main` shows one explained entry for each pull request.
+- `git log` shows every commit, and `git blame` leads to the commit that wrote a line.
+- `git log --first-parent --grep='^- Breaking:' <tag>..main` lists the breaking changes since a release.
 
 ### Changelog
 
