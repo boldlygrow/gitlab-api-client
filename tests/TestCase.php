@@ -8,6 +8,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 use Orchestra\Testbench\TestCase as Orchestra;
 
 abstract class TestCase extends Orchestra
@@ -25,6 +26,9 @@ abstract class TestCase extends Orchestra
 
         // Every GitLab endpoint a test calls must be faked, so no test can reach the network.
         Http::preventStrayRequests();
+
+        // Retries and the rate limit backoff sleep, so every test records the sleeps instead of waiting for them.
+        Sleep::fake();
 
         Event::listen(MessageLogged::class, function (MessageLogged $event) {
             $this->logged[] = [
