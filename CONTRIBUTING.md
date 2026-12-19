@@ -12,7 +12,7 @@ We do not maintain a roadmap of feature requests, however we invite you to contr
 
 ## Code Contributions
 
-We have transitioned from issue-first to PR-first development. We will create an issue for any deferred work, however you can start contributing by creating a branch named `<type>/<short-slug>` after the change's subject (ex. `docs/readme-quick-start`) and opening a pull request. Write its commit messages and description as [Commit Messages and Pull Requests](#commit-messages-and-pull-requests) describes.
+We have transitioned from issue-first to PR-first development. We will create an issue for any deferred work, however you can start contributing by creating a branch named `<type>/<short-slug>` after the change's subject (ex. `docs/readme-quick-start`) and opening a pull request. Write its commit messages and description as [Commit Messages and Pull Requests](#commit-messages-and-pull-requests) describes. In Claude Code, `/mr` does all of this for a change in your working tree: it writes the message, runs `composer prerelease`, pushes the branch, opens the pull request with its Merge Checklist comment, and watches the checks.
 
 Before assigning your pull request to a maintainer, run `composer prerelease` and review the GitHub Actions checks on the pull request for any errors.
 
