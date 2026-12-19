@@ -168,7 +168,7 @@ GITLAB_API_TOKEN="glpat-<your-access-token>"
 
 ##### Custom Token Prefixes
 
-An administrator of a self-managed instance can [change the token prefix](https://docs.gitlab.com/administration/settings/account_and_limit_settings/#personal-access-token-prefix), so its tokens don't start with `glpat-`. Set `GITLAB_API_TOKEN_PREFIX` to `custom` (or `token_prefix` to `custom` in a [connection array](#connection-arrays)) to accept any non-empty token without whitespace.
+An administrator of a self-managed instance can [change the token prefix](https://docs.gitlab.com/administration/settings/account_and_limit_settings/#personal-access-token-prefix), so its tokens don't start with `glpat-`. Set `GITLAB_API_TOKEN_PREFIX` to `custom` (or `token_prefix` to `custom` in a [connection array](#connection-arrays)) to accept any token of printable ASCII characters without whitespace.
 
 ```php
 GITLAB_API_TOKEN_PREFIX="custom"
@@ -574,7 +574,7 @@ GitLab answers a request over a [rate limit](https://docs.gitlab.com/security/ra
 
 A `500`, `502`, `503`, `504`, or Cloudflare `520` to `524` response is retried with the same backoff for `GET`, `PUT`, and `DELETE` requests. A `POST` is never retried after a `5xx` response, because GitLab may have processed it before the error (ex. a token rotation that already revoked the old token). A connection failure, such as a timeout, is never retried.
 
-After the last attempt, the exception for the response is thrown (ex. `BoldlyGrow\Gitlab\Exceptions\RateLimitException`). A `Retry-After` longer than the maximum delay is not waited for, so the exception is thrown at once and your job can reschedule itself.
+After the last attempt, the exception for the response is thrown (ex. `BoldlyGrow\Gitlab\Exceptions\RateLimitException`), or the response is returned when `GITLAB_API_EXCEPTIONS` is `false`. A `Retry-After` longer than the maximum delay is not waited for, so the response is handled at once and your job can reschedule itself.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -1319,9 +1319,9 @@ The `event_type` key should be used for any categorization and log searches.
 | N/A         | `gitlab.api.get.process.pagination.started`                      | DEBUG     |
 | N/A         | `gitlab.api.get.process.pagination.finished`                     | DEBUG     |
 | N/A         | `gitlab.api.rate-limit.approaching`                              | CRITICAL  |
-| N/A         | `gitlab.api.rate-limit.exceeded` (Pre-Exception)                 | CRITICAL  |
+| N/A         | `gitlab.api.rate-limit.exceeded`                                 | CRITICAL  |
 | N/A         | `gitlab.api.{method}.error.http.exception`                       | ERROR     |
-| N/A         | `gitlab.api.put.cloudflare.unknown.retrying`                     | WARNING   |
+| N/A         | `gitlab.api.{method}.retrying`                                   | WARNING   |
 | 200         | `gitlab.api.{method}.success`                                    | DEBUG     |
 | 201         | `gitlab.api.{method}.success`                                    | DEBUG     |
 | 202         | `gitlab.api.{method}.success`                                    | DEBUG     |

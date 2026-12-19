@@ -25,9 +25,9 @@ return [
      * `glpat` (the default) accepts only tokens that start with `glpat-`, which
      * is the prefix of personal, group, project, and service account tokens on
      * GitLab.com and on most self-managed instances. `custom` accepts any
-     * non-empty token without whitespace, for a self-managed instance whose
-     * administrator has set a custom token prefix. You can also set
-     * `token_prefix` in a connection array.
+     * token of printable ASCII characters without whitespace, for a
+     * self-managed instance whose administrator has set a custom token
+     * prefix. You can also set `token_prefix` in a connection array.
      *
      * @see https://docs.gitlab.com/administration/settings/account_and_limit_settings/#personal-access-token-prefix
      */
@@ -60,8 +60,9 @@ return [
      * `max_attempts` is the total number of attempts including the first, so
      * `1` turns retries off. The backoff starts at `base_delay_ms` and doubles
      * with each attempt, up to `max_delay_seconds`. A `Retry-After` longer than
-     * `max_delay_seconds` is not waited for, and the RateLimitException is
-     * thrown instead so your job can reschedule itself.
+     * `max_delay_seconds` is not waited for: the RateLimitException is thrown
+     * at once, or the response is returned when `exceptions` is false, so
+     * your job can reschedule itself.
      *
      * @see https://docs.gitlab.com/security/rate_limits/
      */

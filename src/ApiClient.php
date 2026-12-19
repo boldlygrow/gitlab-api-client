@@ -470,7 +470,7 @@ class ApiClient
      * Validate connection config array
      *
      * A token must start with `glpat-` unless the connection sets `token_prefix` to `custom`, which accepts any
-     * non-empty token without whitespace. GitLab self-managed instances can set their own token prefix, so a token
+     * token of printable ASCII characters without whitespace. GitLab self-managed instances can set their own token prefix, so a token
      * from such an instance does not start with `glpat-`.
      *
      * @link https://docs.gitlab.com/administration/settings/account_and_limit_settings/#personal-access-token-prefix
