@@ -4,6 +4,59 @@ All notable changes to `boldlygrow/gitlab-api-client` are documented in this fil
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.1.0] - 2026-12-19
+
+### Added
+
+- **Rate limited requests are retried after the `Retry-After` header**
+    - A `429` response to `get()`, `post()`, `put()`, or `delete()`, or to any page of a paginated `get()`, is retried after the number of seconds or the HTTP date in its `Retry-After` header. Without the header, it's retried after an exponential backoff that starts at 1 second.
+    - After the last attempt, or at once when `Retry-After` is longer than `retry.max_delay_seconds`, the `429` is handled as in 5.0: it throws `RateLimitException`, or with `GITLAB_API_EXCEPTIONS=false` it's returned.
+    - **Why:** A sync that reads every subgroup, member, and project under a top-level group shares one user's rate limit, and 5.0 threw on the first `429` without reading `Retry-After`, so the sync couldn't finish. A `429` is safe to retry for every method, because GitLab refused the request before processing it.
+- **Transient server errors are retried for `GET`, `PUT`, and `DELETE` requests**
+    - A `500`, `502`, `503`, `504`, or Cloudflare `520` to `524` response is retried with the same backoff, including each page of a paginated `get()`. Other `5xx` codes, such as `501` and the Cloudflare SSL errors `525` and `526`, aren't transient and aren't retried.
+    - A `POST` is never retried after a `5xx` response, and no request is retried after a connection failure, such as a timeout.
+    - **Why:** GitLab may have applied a `POST`, or a request whose connection failed, before the error. A retried token rotation, for example, would revoke the token that the first attempt created.
+- **Each retry logs a `gitlab.api.{method}.retrying` warning**
+    - Its metadata has the `attempt`, `delay_ms`, `status_code`, and `url`. A response that is retried isn't logged with its own event type, so `gitlab.api.{method}.critical.rate-limit` and the `5xx` event types are logged only for the response that the client returns or throws for.
+    - **How:** If an alert counts `429` or `5xx` responses by their event types, add `gitlab.api.{method}.retrying` to it.
+- **Retry attempts and delays are configurable**
+    - `retry.max_attempts` (`GITLAB_API_RETRY_MAX_ATTEMPTS`, default `3`) counts the first attempt, so `1` turns retries off.
+    - `retry.base_delay_ms` (`GITLAB_API_RETRY_BASE_DELAY_MS`, default `1000`) is the first backoff delay, which doubles with each attempt. `retry.max_delay_seconds` (`GITLAB_API_RETRY_MAX_DELAY_SECONDS`, default `60`) caps the backoff, and is the longest `Retry-After` that the client waits for.
+    - **How:** With the defaults, a rate limited request can wait up to 2 minutes before it returns or throws. If a web request or a job has a shorter timeout, lower `GITLAB_API_RETRY_MAX_DELAY_SECONDS`, or set `GITLAB_API_RETRY_MAX_ATTEMPTS=1`.
+    - The new `retry`, `rate_limit`, and `token_prefix` keys are merged from the package's config file, so their environment variables work without re-publishing `config/gitlab-api-client.php`.
+- **Custom token prefixes for self-managed instances**
+    - Set `GITLAB_API_TOKEN_PREFIX=custom`, or `token_prefix` to `custom` in a connection array, to accept any token of printable ASCII characters without whitespace, including a `glpat-` token. The default, `glpat`, keeps the 5.0 validation, and any other value throws a `ConfigurationException`.
+    - A connection array doesn't read `GITLAB_API_TOKEN_PREFIX`, so set `token_prefix` in each connection array whose token has a custom prefix.
+    - **Why:** An administrator of a self-managed instance can change the token prefix, and 5.0 rejected that instance's tokens with a `ConfigurationException`. Whitespace and control characters are still rejected, so that a token can't inject a request header.
+
+### Changed
+
+- **The 10 second sleep when the rate limit is approaching is off by default**
+    - When 20% or less of the rate limit remains, `gitlab.api.rate-limit.approaching` is still logged at `critical`, without the sleep. Its metadata has a new `sleep_seconds` key, and its message mentions the sleep only when it's on.
+    - The `rate_limit.approaching_sleep_seconds` config key (`GITLAB_API_RATE_LIMIT_APPROACHING_SLEEP_SECONDS`, default `0`) sets the number of seconds to sleep after each of those requests.
+    - **Why:** A sync that sends thousands of requests waited 10 seconds before every request near the end of each rate limit window. The `429` retries now wait only as long as GitLab asks.
+    - **How:** Set `GITLAB_API_RATE_LIMIT_APPROACHING_SLEEP_SECONDS=10` to keep the 5.0 behavior.
+- **The response that uses the last request of the rate limit is returned**
+    - A response with a `RateLimit-Remaining` of `1` logs `gitlab.api.rate-limit.exceeded`, and is then returned or throws as usual for its status code. 5.0 threw a `RateLimitException` for it, even when it succeeded and even with `GITLAB_API_EXCEPTIONS=false`, and a paginated `get()` lost the pages it had read.
+    - **Why:** GitLab had already applied the request, so a caller that retried after the exception could send it twice. The next request gets a `429`, which is retried or throws `RateLimitException`.
+    - **How:** If your code caught that exception to stop before the limit ran out, check the `RateLimit-Remaining` response header instead.
+- **The `PUT` retry for a Cloudflare `520` uses the `retry` config**
+    - With the defaults, a `PUT` that gets a `520` is retried twice, after 1 and 2 seconds, instead of up to 10 times, 2 seconds apart.
+    - Each retry logs `gitlab.api.put.retrying`, in place of the one `gitlab.api.put.cloudflare.unknown.retrying` event that 5.0 logged before its retries.
+    - **Why:** The retries that every method now uses (see **Added**) replace the `PUT`-only loop, so a `520` is retried like the other transient errors.
+    - **How:** Update any log search or alert that matches `gitlab.api.put.cloudflare.unknown.retrying`. For more retries, raise `GITLAB_API_RETRY_MAX_ATTEMPTS`, which applies to every retried response.
+- **Tests that fake a `429` or a retried `5xx` response wait for each retry**
+    - The client sleeps through `Illuminate\Support\Sleep` instead of PHP's `sleep()`, and a faked `429` or transient `5xx` response is now sent up to `retry.max_attempts` times.
+    - **Why:** `Sleep` can be faked, so a test can record the delays instead of waiting for them.
+    - **How:** Call `Sleep::fake()` in those tests. If a test expects a single request, or fakes an `Http::sequence()` with one response, set `gitlab-api-client.retry.max_attempts` to `1` in it.
+
+### Fixed
+
+- **The `User-Agent` header works without a readable `composer.json`**
+    - When the application's `composer.json` can't be read or has no `name`, the header uses the `app.name` config value. In 5.0, every request failed with an `ErrorException` instead.
+    - The name is read on the first request and kept for the rest of the process, instead of being read from disk for every request.
+    - **Why:** The name only labels requests in the GitLab instance's audit logs, so a missing file shouldn't stop them, and a sync that sends thousands of requests read the file for each one.
+
 ## [5.0.1] - 2026-12-19
 
 ### Security
@@ -358,6 +411,7 @@ The `glamstack/gitlab-sdk` package is renamed to `gitlab-it/gitlab-sdk`, connect
     - The GitLab version is detected and included in each log entry.
 - A `User-Agent` request header with the Composer package, Laravel, and PHP versions, which appears in the GitLab instance's audit logs.
 
+[5.1.0]: https://github.com/boldlygrow/gitlab-api-client/compare/5.0.1...5.1.0
 [5.0.1]: https://github.com/boldlygrow/gitlab-api-client/compare/5.0.0...5.0.1
 [5.0.0]: https://github.com/boldlygrow/gitlab-api-client/compare/4.2...5.0.0
 [4.2.0]: https://github.com/boldlygrow/gitlab-api-client/compare/4.1...4.2
