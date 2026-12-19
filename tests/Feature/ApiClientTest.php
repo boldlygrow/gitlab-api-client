@@ -2,8 +2,12 @@
 
 use BoldlyGrow\Gitlab\ApiClient;
 use BoldlyGrow\Gitlab\Exceptions\ConfigurationException;
+use GuzzleHttp\Psr7\Response as GuzzleResponse;
 use Illuminate\Http\Client\Request;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 it('uses the url and token from the config when no connection array is passed', function () {
@@ -316,3 +320,27 @@ it('builds the request URL without a double slash for any URI and connection URL
     'delete with a leading slash' => ['delete', 'https://gitlab.example.com', '/projects/123'],
     'delete with a trailing slash url' => ['delete', 'https://gitlab.example.com/', 'projects/123'],
 ]);
+
+it('records where a failed request was thrown, without the arguments of each call', function () {
+    $ignore_args = ini_get('zend.exception_ignore_args');
+    ini_set('zend.exception_ignore_args', '0');
+    $token = testToken('c');
+    Log::spy();
+    Http::fake([
+        'gitlab.example.com/*' => fn () => throw new RequestException(new Response(new GuzzleResponse(500))),
+    ]);
+
+    try {
+        ApiClient::get(uri: 'groups/42', connection: gitlabConnection(['token' => $token]));
+    } finally {
+        ini_set('zend.exception_ignore_args', (string) $ignore_args);
+    }
+
+    Log::shouldHaveReceived('log')
+        ->withArgs(fn (string $log_level, string $message, array $context) => $context['event_type'] === 'gitlab.api.get.error.http.exception'
+            && $context['errors']['trace'] !== []
+            && collect($context['errors']['trace'])->every(fn (array $frame) => ! array_key_exists('args', $frame))
+            && collect($context['errors']['trace'])->contains('function', 'get')
+            && ! str_contains((string) json_encode($context), $token))
+        ->once();
+});
