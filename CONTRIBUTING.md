@@ -105,7 +105,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 
 The message starts with a `Changelog:` line, and this part is written for the developers who use the package: what they call, configure, catch, or see in their logs, and what they have to do when they upgrade.
 
-- Write one bullet for each change, and start it with its category: `Breaking`, `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, or `Security`. List the bullets in that order. They're the categories of `CHANGELOG.md`, plus `Breaking` for a change that needs a major release.
+- Write one bullet for each change, and start it with its category: `Breaking`, `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, or `Security`. List the bullets in that order. They're the categories of `CHANGELOG.md`, which `/changelog` drafts from these bullets at release time, plus `Breaking` for a change that needs a major release.
 - Keep the sentences short and in the reader's words. Name what they'd search for, such as a method, an argument, a config key, an environment variable, an exception, or a log event.
 - Say why when a reader would wonder. Every `Breaking` bullet says what the reader has to do.
 - A changed default is a `Changed` bullet, or a `Breaking` one if readers have to act.
@@ -155,7 +155,7 @@ In Claude Code, the `commit-message` skill writes a message in this format, and 
 
 Release notes live in the root `CHANGELOG.md`, newest release first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with two project-specific additions.
 
-In Claude Code, run `/changelog` (or `/changelog 5.1.0`) to draft the next entry from the commits since the last tag. The skill in `.claude/skills/changelog/` follows the rules below. Use the 5.0.0 entry as the example for a major release, and the 4.2.0 entry for a minor release.
+Pull requests don't edit `CHANGELOG.md`. When you release, run `/changelog` (or `/changelog 5.1.0`) in Claude Code to draft the next entry from the changelog parts of the merge commits since the last tag (see [Commit Messages and Pull Requests](#commit-messages-and-pull-requests)). The skill in `.claude/skills/changelog/` follows the rules below. Use the 5.0.0 entry as the example for a major release, and the 4.2.0 entry for a minor release.
 
 #### Format
 
@@ -170,17 +170,18 @@ In Claude Code, run `/changelog` (or `/changelog 5.1.0`) to draft the next entry
 #### What to Include
 
 - Write for people who use the package, and describe each change relative to the previous release tag. Something that was added and then changed or removed before a release never shipped, so leave it out.
-- Read the diff, not just the commit messages. A one-line change labeled `fix:` can change behavior for existing users.
+- Read the diff, not just the changelog parts of the merge commits. A one-line change labeled `fix:` can change behavior for existing users.
+- A `Breaking` bullet in a merge commit calls for a major release. List the change under the category that fits, usually **Changed** or **Removed**, with a `**How:**` sub-bullet, and give it a step in **Upgrade Steps**.
 - A changed default value is a behavior change. List it under **Changed** with a `**How:**` sub-bullet for the users it affects, and check that the config file, the code fallbacks, the tests, and the README all agree on the new default.
 - Leave out changes that don't affect users, such as CI, lint fixes, and test refactors, unless they change what users can rely on (for example, the supported PHP or Laravel versions).
 
 #### Releasing
 
-1. Add entries under `## [Unreleased]` at the top of `CHANGELOG.md` as changes are merged.
-2. Choose the version. Use a major version for breaking changes, including dropping a PHP or Laravel version, a minor version for new features or a changed default, and a patch version for bug fixes and documentation only.
-3. Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` with the release date, and add `[X.Y.Z]: https://github.com/boldlygrow/gitlab-api-client/compare/<previous tag>...X.Y.Z` to the link references at the bottom.
-4. If `README.md` links to the release section (the **Upgrade Guide** links the latest major release), update the anchor, since it includes the date (ex. `#500---2026-10-31`).
-5. Run `composer prerelease`, merge to `main` after the CI checks pass, and tag the merge commit `X.Y.Z`.
+1. Choose the version. Use a major version for breaking changes, including dropping a PHP or Laravel version, a minor version for new features or a changed default, and a patch version for bug fixes and documentation only. A `Breaking` bullet or a `!` subject since the last tag calls for a major version.
+2. Update `main`, check that its CI checks pass, and run `/changelog X.Y.Z`. It adds `## [X.Y.Z] - YYYY-MM-DD` with the release date at the top of `CHANGELOG.md`, and `[X.Y.Z]: https://github.com/boldlygrow/gitlab-api-client/compare/<previous tag>...X.Y.Z` to the link references at the bottom.
+3. If `README.md` links to the release section (the **Upgrade Guide** links the latest major release), update the anchor, since it includes the date (ex. `#500---2026-10-31`).
+4. Commit `CHANGELOG.md`, and `README.md` if it changed, to `main` as `release: X.Y.Z`, in the format that [Commit Messages and Pull Requests](#commit-messages-and-pull-requests) describes, with `- None. These are the X.Y.Z release notes.` as its changelog part.
+5. Push the commit, then tag it `X.Y.Z` and push the tag. Packagist can take up to 15 minutes to show the release.
 
 ### Dependencies
 
