@@ -126,8 +126,6 @@ def check_body(lines, first_line_number, problems):
 
     # Every line
     for i, line in enumerate(lines):
-        if line.startswith(ATTRIBUTION):
-            continue
         if line.startswith("#"):
             problems.append(f"{at(i)}: starts with `#`, which Git deletes when the message is edited")
         if len(line) > WIDTH and could_wrap(line):
