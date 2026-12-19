@@ -903,7 +903,7 @@ class ApiClient
             errors: [
                 'code' => $exception->getCode(),
                 'message' => $exception->getMessage(),
-                'trace' => $exception->getTrace(),
+                'trace' => self::traceWithoutArguments($exception),
             ],
             event_type: 'gitlab.api.' . explode('::', $method)[1] . '.error.http.exception',
             level: 'error',
@@ -1275,5 +1275,22 @@ class ApiClient
 
             throw new RateLimitException('GitLab API rate limit exceeded. See logs for details.');
         }
+    }
+
+    /**
+     * Where an exception was thrown, without the arguments of each call
+     *
+     * PHP keeps the arguments of each call in a trace when `zend.exception_ignore_args` is off, and the arguments of
+     * this client's methods include the connection array, which holds the credential. Only each frame's location is
+     * kept, so a logged trace never carries the connection.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function traceWithoutArguments(RequestException $exception): array
+    {
+        return array_map(
+            fn (array $frame): array => array_intersect_key($frame, array_flip(['file', 'line', 'class', 'function', 'type'])),
+            $exception->getTrace()
+        );
     }
 }
