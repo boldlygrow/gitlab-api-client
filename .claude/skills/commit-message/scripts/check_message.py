@@ -19,6 +19,8 @@ import re
 import sys
 
 WIDTH = 72
+# GitHub adds " (#123)" to a merge commit's subject, so a title leaves room for it.
+TITLE_WIDTH = 65
 CATEGORIES = ["Breaking", "Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"]
 OPTIONAL_LABELS = ["Decisions:", "Left in place:", "Tests:"]
 SUBJECT = re.compile(r"^[a-z]+(\([^()\s]+\))?!?: \S")
@@ -61,11 +63,12 @@ def trailer_start(lines):
     return len(lines)
 
 
-def check_subject(subject, problems, where="subject"):
+def check_subject(subject, problems, where="subject", width=WIDTH):
     if not SUBJECT.match(subject):
         problems.append(f"{where}: not a Conventional Commits subject, `type(scope): summary`: {subject!r}")
-    if len(subject) > WIDTH:
-        problems.append(f"{where}: {len(subject)} characters, over {WIDTH}")
+    if len(subject) > width:
+        why = ", since GitHub adds the pull request's number when it merges" if width < WIDTH else ""
+        problems.append(f"{where}: {len(subject)} characters, over {width}{why}")
     if subject.startswith(("Draft:", "WIP:")):
         problems.append(f"{where}: remove the Draft or WIP marker before it merges")
 
@@ -160,7 +163,7 @@ def main():
 
     problems = []
     if args.title is not None:
-        check_subject(args.title, problems, "title")
+        check_subject(args.title, problems, "title", TITLE_WIDTH)
     if args.description:
         check_body(lines, 1, problems)
     else:
