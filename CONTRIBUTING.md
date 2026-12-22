@@ -99,7 +99,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 
 - Use a [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) subject, `type(scope): summary`, in lowercase and at most 72 characters, that says what the change does. Code names keep their case.
 - Add `!` before the colon when the change is breaking for the developers who use the package, as in `feat!:`. A breaking change needs a major release.
-- A pull request's title becomes its merge commit's subject, so the same rules apply to the title.
+- A pull request's title becomes its merge commit's subject, so the same rules apply to the title. GitHub adds the pull request's number to that subject when it merges, as in `(#12)`, so keep the title to 65 characters, and the subject stays within 72.
 
 #### The Changelog Part
 

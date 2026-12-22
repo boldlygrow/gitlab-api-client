@@ -53,7 +53,7 @@ To reword a commit, use `git commit --amend --cleanup=whitespace -F <message fil
 
 Run `gh` from the repository's root, so that it finds the repository on GitHub.
 
-- **Title.** The subject line of the merge commit to be.
+- **Title.** The subject line of the merge commit to be, at most 65 characters, because GitHub adds the pull request's number to it when it merges, as in `(#12)`.
 - **Description.** The body for the whole pull request: for one commit, exactly its body. End it with the attribution line that the session specifies for pull request descriptions, as plain text without a link (ex. `🤖 Generated with Claude Code`), since the format allows no links. Run the checker with `--description` and `--title` before you open or update it. Open it with `gh pr create --base main --title "<title>" --body-file <description file>`.
 - **Merge Checklist comment.** Post it right after opening, so it's the first comment: `gh pr comment <number> --body-file <checklist file>`. Use this template, and drop any line that has nothing to say:
 
